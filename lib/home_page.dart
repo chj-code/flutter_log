@@ -39,6 +39,7 @@ class _HomePageState extends State<HomePage> {
 
   Set<String> selectedEventNames = {};
   Set<String> selectedModuleNames = {};
+  final Set<String> _pendingAnimatedEntryIds = <String>{};
 
   final TextEditingController _eventSearchController = TextEditingController();
 
@@ -65,7 +66,13 @@ class _HomePageState extends State<HomePage> {
       backgroundColor: Colors.white,
       appBar: AppBar(
         leading: IconButton(
-          icon: const Icon(Icons.search_outlined, size: 28),
+          icon: Icon(
+            Icons.search_outlined,
+            size: 28,
+            color: _eventSearchController.text.isEmpty
+                ? Colors.black
+                : Colors.blueAccent,
+          ),
           tooltip: '搜索',
           onPressed: _onShowSearchTap,
         ),
@@ -222,6 +229,7 @@ class _HomePageState extends State<HomePage> {
     {"id": "1", "name": "One", ...},
     {"id": "2", "name": "Two", ...}
   ]
+  "code_line": "代码位置xx.xx"
 }''',
                     style: TextStyle(fontFamily: 'Courier', fontSize: 12),
                   ),
@@ -530,7 +538,9 @@ class _HomePageState extends State<HomePage> {
     final items = _extractItems(payload);
     final moduleName = _extractModuleName(entry.json);
     final codeLine = _extractCodeLine(entry.json);
-    return Card(
+    final shouldAnimate = _pendingAnimatedEntryIds.contains(entry.id);
+
+    final card = Card(
       elevation: 2,
       margin: const EdgeInsets.only(bottom: 12),
       shape: RoundedRectangleBorder(
@@ -649,19 +659,34 @@ class _HomePageState extends State<HomePage> {
               ],
             ),
             const Divider(height: 16),
-            _buildParametersAndItems(parameters, items),
+            _buildParametersAndItems(eventName, parameters, items),
           ],
         ),
       ),
     );
+
+    return _EntryInsertAnimation(
+      key: ValueKey(entry.id),
+      animate: shouldAnimate,
+      onCompleted: shouldAnimate
+          ? () {
+              if (!mounted) return;
+              setState(() {
+                _pendingAnimatedEntryIds.remove(entry.id);
+              });
+            }
+          : null,
+      child: card,
+    );
   }
 
   Widget _buildParametersAndItems(
+    String eventName,
     Map<String, dynamic> parameters,
     List<dynamic> items,
   ) {
     if (items.isEmpty) {
-      return _buildParametersTable(parameters, true);
+      return _buildParametersTable(eventName, parameters, true);
     }
 
     if (isDesktop) {
@@ -669,7 +694,10 @@ class _HomePageState extends State<HomePage> {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(flex: 2, child: _buildParametersTable(parameters, false)),
+            Expanded(
+              flex: 2,
+              child: _buildParametersTable(eventName, parameters, false),
+            ),
             const SizedBox(width: 12),
             Expanded(flex: 3, child: _buildItemsPanel(items)),
           ],
@@ -678,17 +706,19 @@ class _HomePageState extends State<HomePage> {
     }
     return Column(
       children: [
-        _buildParametersTable(parameters, true),
+        _buildParametersTable(eventName, parameters, true),
         _buildItemsPanel(items),
       ],
     );
   }
 
   Widget _buildParametersTable(
+    String eventName,
     Map<String, dynamic> parameters,
     bool fullWidth,
   ) {
     final rows = parameters.entries.toList();
+    final hotEventSummary = _buildHotEventSummary(eventName, parameters);
 
     return Container(
       padding: const EdgeInsets.all(8),
@@ -697,14 +727,40 @@ class _HomePageState extends State<HomePage> {
         borderRadius: BorderRadius.circular(4),
         border: Border.all(color: Colors.grey[200]!),
       ),
-      child: rows.isEmpty
-          ? Center(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (hotEventSummary != null) ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: Colors.red[50],
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: Colors.red[200]!),
+              ),
+              constraints: const BoxConstraints(minWidth: 150),
+              child: SelectableText(
+                hotEventSummary,
+                style: TextStyle(
+                  color: Colors.red[700],
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 2,
+                  decorationColor: Colors.red[700],
+                ),
+              ),
+            ),
+            SizedBox(height: rows.isEmpty ? 0 : 8),
+          ],
+          if (rows.isEmpty)
+            Center(
               child: Text(
                 '无参数',
                 style: TextStyle(color: Colors.grey[600]),
               ),
             )
-          : Table(
+          else
+            Table(
               columnWidths: const {
                 0: IntrinsicColumnWidth(),
                 1: FlexColumnWidth(),
@@ -742,6 +798,8 @@ class _HomePageState extends State<HomePage> {
                 );
               }).toList(),
             ),
+        ],
+      ),
     );
   }
 
@@ -829,6 +887,98 @@ class _HomePageState extends State<HomePage> {
   }
 }
 
+class _EntryInsertAnimation extends StatefulWidget {
+  const _EntryInsertAnimation({
+    super.key,
+    required this.child,
+    required this.animate,
+    this.onCompleted,
+  });
+
+  final Widget child;
+  final bool animate;
+  final VoidCallback? onCompleted;
+
+  @override
+  State<_EntryInsertAnimation> createState() => _EntryInsertAnimationState();
+}
+
+class _EntryInsertAnimationState extends State<_EntryInsertAnimation>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late final Animation<double> _fadeAnimation;
+  late final Animation<double> _expandAnimation;
+  late final Animation<double> _scaleAnimation;
+  late final Animation<Offset> _slideAnimation;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 360),
+      value: widget.animate ? 0 : 1,
+    );
+    final curved = CurvedAnimation(
+      parent: _controller,
+      curve: Curves.easeOutCubic,
+    );
+    _fadeAnimation = Tween<double>(begin: 0, end: 1).animate(curved);
+    _expandAnimation = Tween<double>(begin: 0, end: 1).animate(curved);
+    _scaleAnimation = Tween<double>(begin: 0.96, end: 1).animate(curved);
+    _slideAnimation = Tween<Offset>(
+      begin: const Offset(0, -0.08),
+      end: Offset.zero,
+    ).animate(curved);
+    _controller.addStatusListener(_handleStatusChange);
+    if (widget.animate) {
+      _controller.forward();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _EntryInsertAnimation oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!oldWidget.animate && widget.animate) {
+      _controller
+        ..value = 0
+        ..forward();
+    }
+  }
+
+  void _handleStatusChange(AnimationStatus status) {
+    if (status == AnimationStatus.completed) {
+      widget.onCompleted?.call();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller
+      ..removeStatusListener(_handleStatusChange)
+      ..dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FadeTransition(
+      opacity: _fadeAnimation,
+      child: SizeTransition(
+        sizeFactor: _expandAnimation,
+        axisAlignment: -1,
+        child: SlideTransition(
+          position: _slideAnimation,
+          child: ScaleTransition(
+            scale: _scaleAnimation,
+            child: widget.child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 extension Controller on _HomePageState {
   Future<void> _initStoreAndServer() async {
     store = DataStore();
@@ -837,6 +987,7 @@ extension Controller on _HomePageState {
     server.onDataReceived = (entry) {
       // 如果是新设备，自动选中
       selectedDevice ??= entry.device;
+      _pendingAnimatedEntryIds.add(entry.id);
       updateData();
     };
   }
@@ -884,7 +1035,12 @@ extension Controller on _HomePageState {
           ),
           TextButton(
             onPressed: () {
+              final deletedEntryIds = store
+                  .entriesForDevice(deviceToDelete)
+                  .map((entry) => entry.id)
+                  .toSet();
               store.deleteDevice(deviceToDelete);
+              _pendingAnimatedEntryIds.removeAll(deletedEntryIds);
               final remainingDevices = store.devices();
               if (remainingDevices.isEmpty) {
                 selectedDevice = null;
@@ -917,6 +1073,7 @@ extension Controller on _HomePageState {
           TextButton(
             onPressed: () {
               store.clearAll();
+              _pendingAnimatedEntryIds.clear();
               selectedDevice = null;
               updateData();
               Navigator.pop(context);
@@ -1116,6 +1273,28 @@ extension Data on _HomePageState {
     return value.toString();
   }
 
+  String? _buildHotEventSummary(
+    String eventName,
+    Map<String, dynamic> parameters,
+  ) {
+    if (eventName != 'hot_event') return null;
+
+    final summary = [
+      _stringifyHotEventValue(parameters['event_category']),
+      _stringifyHotEventValue(parameters['event_action']),
+      _stringifyHotEventValue(parameters['event_label']),
+    ].where((value) => value.isNotEmpty).join('_');
+
+    return summary.isEmpty ? null : summary;
+  }
+
+  String _stringifyHotEventValue(dynamic value) {
+    if (value == null) return '';
+    if (value is String) return value.trim();
+    if (value is Map || value is List) return jsonEncode(value);
+    return value.toString().trim();
+  }
+
   String _formatTimestamp(DateTime timestamp) {
     final local = timestamp.toLocal();
     final now = DateTime.now();
@@ -1128,8 +1307,6 @@ extension Data on _HomePageState {
     } else if (diff.inHours < 24) {
       return '${diff.inHours}小时前';
     }
-
-    return '${local.year}-${local.month.toString().padLeft(2, '0')}-${local.day.toString().padLeft(2, '0')} '
-        '${local.hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')}:${local.second.toString().padLeft(2, '0')}';
+    return "";
   }
 }
